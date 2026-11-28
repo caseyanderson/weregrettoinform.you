@@ -168,10 +168,14 @@ def _source_label(entry: dict) -> str:
 
 
 def _proportion_cell(entry: dict) -> str:
-    if entry.get("transformation") != "both":
+    # Historical entries used "both"/"both_proportion"; new ones use
+    # "background"/"proportion".
+    if entry.get("transformation") not in {"both", "background"}:
         return "—"
 
-    proportion = entry.get("both_proportion")
+    proportion = entry.get("proportion")
+    if not isinstance(proportion, int):
+        proportion = entry.get("both_proportion")
     if isinstance(proportion, int):
         return f"{proportion}%"
 
@@ -309,7 +313,7 @@ def _manifest_entry(
     content_hash: str,
     stamp: str,
     generated_at: str,
-    both_proportion: int | None = None,
+    proportion: int | None = None,
     selected: bool = False,
 ) -> dict:
     width, height = canvas
@@ -323,7 +327,7 @@ def _manifest_entry(
         "from": record["from"],
         "to": record["to"],
         "transformation": label,
-        "both_proportion": both_proportion,
+        "proportion": proportion,
         "selected": selected,
         "format": format_name,
         "canvas": {"width": width, "height": height},
@@ -340,7 +344,7 @@ async def export_images(
     record: dict[str, str],
     output_dir: Path,
     manifest_path: Path,
-    both_proportion: int | None = None,
+    proportion: int | None = None,
 ) -> ExportResult:
     now = datetime.now(UTC)
     stamp = now.strftime("%Y%m%dT%H%M%S")
@@ -439,7 +443,7 @@ async def export_images(
                     content_hash,
                     orphan_stamp,
                     adopted_at,
-                    both_proportion,
+                    proportion,
                 )
                 new_entries.append(entry)
                 known[key] = entry
@@ -506,7 +510,7 @@ async def export_images(
                     content_hash,
                     stamp,
                     generated_at,
-                    both_proportion,
+                    proportion,
                 )
                 new_entries.append(entry)
                 created.append(entry)

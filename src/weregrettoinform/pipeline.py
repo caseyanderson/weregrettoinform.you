@@ -6,19 +6,19 @@ from collections.abc import Callable, Iterable
 
 from weregrettoinform.analyzer import Analyzer
 from weregrettoinform.generator import Generator, TextSegment
-from weregrettoinform.transformations import blackout, both, whitespace
+from weregrettoinform.transformations import background
 from weregrettoinform.transformations.context import (
     TransformContext,
     build_context,
 )
 
+Overlay = Callable[[list[TextSegment], TransformContext], list[TextSegment]]
+
 TRANSFORMATIONS: dict[
     str,
     Callable[[TransformContext], list[TextSegment]],
 ] = {
-    "blocked": blackout.apply,
-    "hidden": whitespace.apply,
-    "both": both.apply,
+    "background": background.apply,
 }
 
 
@@ -26,7 +26,7 @@ def _prepare(
     text: str,
     name_forms: Iterable[str],
     record: dict[str, str] | None,
-    both_proportion: int,
+    proportion: int,
 ) -> tuple[Generator, TransformContext]:
     analyzed = Analyzer(text).analyze()
     generator = Generator(text, analyzed)
@@ -37,9 +37,19 @@ def _prepare(
         segments,
         name_forms,
         record=record,
-        both_proportion=both_proportion,
+        proportion=proportion,
     )
     return generator, context
+
+
+def _apply_overlays(
+    segments: list[TextSegment],
+    context: TransformContext,
+    overlays: Iterable[Overlay],
+) -> list[TextSegment]:
+    for overlay in overlays:
+        segments = overlay(segments, context)
+    return segments
 
 
 def render_variant(
@@ -47,21 +57,26 @@ def render_variant(
     name_forms: Iterable[str],
     label: str,
     record: dict[str, str] | None = None,
-    both_proportion: int = 50,
+    proportion: int = 50,
+    overlays: Iterable[Overlay] = (),
 ) -> str:
-    generator, context = _prepare(text, name_forms, record, both_proportion)
-    return generator.render_html(TRANSFORMATIONS[label](context))
+    generator, context = _prepare(text, name_forms, record, proportion)
+    segments = TRANSFORMATIONS[label](context)
+    return generator.render_html(_apply_overlays(segments, context, overlays))
 
 
 def render_variants(
     text: str,
     name_forms: Iterable[str],
     record: dict[str, str] | None = None,
-    both_proportion: int = 50,
+    proportion: int = 50,
+    overlays: Iterable[Overlay] = (),
 ) -> dict[str, str]:
-    generator, context = _prepare(text, name_forms, record, both_proportion)
+    generator, context = _prepare(text, name_forms, record, proportion)
 
     return {
-        label: generator.render_html(transform(context))
+        label: generator.render_html(
+            _apply_overlays(transform(context), context, overlays)
+        )
         for label, transform in TRANSFORMATIONS.items()
     }

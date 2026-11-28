@@ -1,4 +1,7 @@
-"""Random run-based mix of blocked and invisible body text."""
+"""Default run-based mix of blocked and invisible body text.
+
+Replaces the historical "both" transformation.
+"""
 
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ from weregrettoinform.transformations.whitespace import WHITESPACE_CSS_CLASS
 
 
 def apply(context: TransformContext) -> list[TextSegment]:
-    proportion = max(0, min(100, context.both_proportion))
+    proportion = max(0, min(100, context.proportion))
     probability = proportion / 100
 
     valediction = valediction_plan(

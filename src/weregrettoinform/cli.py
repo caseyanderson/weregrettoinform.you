@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
-import webbrowser
-from datetime import datetime
 from pathlib import Path
 
+from weregrettoinform.approval import run_approval
 from weregrettoinform.email import load_eml_files
 from weregrettoinform.identity import load_name_forms
 from weregrettoinform.image import export_images
@@ -43,37 +41,9 @@ def select_record(records: list[dict], query: str) -> dict:
     return matches[0]
 
 
-def write_candidate_html(html: str, output_dir: Path) -> Path:
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    stamp = datetime.now().strftime("%Y%m%dT%H%M%S%f")
-    digest = hashlib.sha256(html.encode()).hexdigest()[:8]
-    path = output_dir / f"email-both-candidate-{stamp}-{digest}.html"
-
-    path.write_text(html, encoding="utf-8", newline="\n")
-    return path
-
-
-def approve_both_render(html: str, candidate_dir: Path) -> bool:
-    candidate_path = write_candidate_html(html, candidate_dir)
-
-    print(f"candidate HTML: {candidate_path}")
-    webbrowser.open(candidate_path.resolve().as_uri())
-
-    while True:
-        answer = input("Approve this render? (y/n): ").strip().casefold()
-
-        if answer in {"y", "yes"}:
-            return True
-        if answer in {"n", "no"}:
-            return False
-
-        print("Please answer y or n.")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Render one rejection email as blocked, whitespace, or both art.",
+        description="Render one rejection email as art with a blocked/whitespace background.",
     )
     parser.add_argument(
         "--email",
@@ -81,16 +51,15 @@ def main() -> None:
     )
     parser.add_argument(
         "--transform",
-        choices=("blocked", "whitespace", "both"),
-        help="Transformation to render",
+        choices=("background",),
+        default="background",
+        help="Transformation to render (default: background)",
     )
     parser.add_argument(
-        "--both-proportion",
+        "--proportion",
         type=int,
-        help=(
-            "Percent of body runs blocked when --transform both is used "
-            "(0-100, default: 50)"
-        ),
+        default=50,
+        help="Percent of body runs blocked (0-100, default: 50)",
     )
     parser.add_argument(
         "--list",
@@ -110,74 +79,86 @@ def main() -> None:
 
     if not args.email:
         parser.error("--email is required unless --list is used")
-    if not args.transform:
-        parser.error("--transform is required unless --list is used")
 
-    if args.both_proportion is not None and args.transform != "both":
-        parser.error("--both-proportion only applies to --transform both")
-
-    proportion = 50 if args.both_proportion is None else args.both_proportion
-
-    if not 0 <= proportion <= 100:
-        parser.error("--both-proportion must be between 0 and 100")
+    if not 0 <= args.proportion <= 100:
+        parser.error("--proportion must be between 0 and 100")
 
     record = select_record(records, args.email)
     name_forms = load_name_forms(repo_root / "data/raw/identity.json")
+    internal_label = args.transform
 
-    if args.transform == "blocked":
-        internal_label = "blocked"
-        html = render_variant(record["body"], name_forms, internal_label, record)
-        rendered = {internal_label: html}
-    elif args.transform == "whitespace":
-        internal_label = "hidden"
-        html = render_variant(record["body"], name_forms, internal_label, record)
-        rendered = {internal_label: html}
-    else:
-        internal_label = "both"
-        candidate_dir = repo_root / "prototyping" / "approval"
+    def render(proportion: int) -> str:
+        return render_variant(
+            record["body"],
+            name_forms,
+            internal_label,
+            record,
+            proportion=proportion,
+        )
 
-        while True:
-            html = render_variant(
-                record["body"],
-                name_forms,
-                internal_label,
+    approval_count = 0
+
+    def export_approval(html: str, proportion: int) -> str:
+        nonlocal approval_count
+
+        rendered = {internal_label: html}
+        export_result = asyncio.run(
+            export_images(
+                rendered,
                 record,
-                proportion,
+                repo_root / "output",
+                repo_root / "data/processed/image-manifest.json",
+                proportion=proportion,
+            )
+        )
+
+        for entry in export_result.created:
+            print(
+                "created",
+                args.transform,
+                entry["format"],
+                entry["output_file"],
+                f"html={entry['html_file']}",
             )
 
-            if approve_both_render(html, candidate_dir):
-                rendered = {internal_label: html}
-                break
+        for entry in export_result.skipped:
+            print(
+                "skipped",
+                args.transform,
+                entry["format"],
+                entry["existing_output_file"],
+                f"html={entry['html_file']}",
+            )
 
-    result = asyncio.run(
-        export_images(
-            rendered,
-            record,
-            repo_root / "output",
-            repo_root / "data/processed/image-manifest.json",
-            both_proportion=proportion if internal_label == "both" else None,
-        )
+        print(f"index: {repo_root / 'output' / 'INDEX.md'}")
+
+        approval_count += 1
+        created_count = len(export_result.created)
+        skipped_count = len(export_result.skipped)
+
+        if created_count and skipped_count:
+            return (
+                f"Approved. {created_count} new file(s), "
+                f"{skipped_count} already exported."
+            )
+
+        if created_count:
+            return f"Approved. {created_count} new file(s)."
+
+        return "Already exported this render; no new files."
+
+    session = run_approval(
+        render,
+        args.proportion,
+        approve_callback=export_approval,
     )
 
-    for entry in result.created:
+    if session.ended_with == "cancel":
         print(
-            "created",
-            args.transform,
-            entry["format"],
-            entry["output_file"],
-            f"html={entry['html_file']}",
+            f"cancelled; {approval_count} approval(s) kept, current render not exported"
         )
-
-    for entry in result.skipped:
-        print(
-            "skipped",
-            args.transform,
-            entry["format"],
-            entry["existing_output_file"],
-            f"html={entry['html_file']}",
-        )
-
-    print(f"index: {repo_root / 'output' / 'INDEX.md'}")
+    else:
+        print(f"done; {approval_count} approval(s)")
 
 
 if __name__ == "__main__":
