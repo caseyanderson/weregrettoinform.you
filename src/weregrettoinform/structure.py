@@ -81,6 +81,18 @@ def paragraph_text(element: Tag) -> str:
     return "\n\n".join(paragraphs)
 
 
+def _body_from_sibling_parts(parts: list[str]) -> str:
+    cleaned = [part for part in parts if part]
+    if not cleaned:
+        return ""
+
+    for index, part in enumerate(cleaned):
+        if starts_with_greeting(part):
+            return "\n\n".join(cleaned[index:])
+
+    return max(cleaned, key=len)
+
+
 def extract_message_body(html: str) -> str:
     soup = BeautifulSoup(html, "html.parser")
 
@@ -98,21 +110,18 @@ def extract_message_body(html: str) -> str:
         if not candidates:
             return soup.get_text(" ", strip=True)
 
-        outer = max(
-            candidates,
-            key=lambda child: len(child.get_text(" ", strip=True)),
-        )
-        parts = [paragraph_text(outer)]
-    else:
-        children = body_tag.find_all(recursive=False)
-        if not children:
-            return soup.get_text(" ", strip=True)
+        parts = [paragraph_text(child) for child in candidates]
+        return _body_from_sibling_parts(parts)
 
-        outer = max(
-            children,
-            key=lambda child: len(child.get_text(" ", strip=True)),
-        )
-        parts = [paragraph_text(child) for child in outer.find_all(recursive=False)]
+    children = body_tag.find_all(recursive=False)
+    if not children:
+        return soup.get_text(" ", strip=True)
+
+    outer = max(
+        children,
+        key=lambda child: len(child.get_text(" ", strip=True)),
+    )
+    parts = [paragraph_text(child) for child in outer.find_all(recursive=False)]
 
     for part in parts:
         if starts_with_greeting(part):
