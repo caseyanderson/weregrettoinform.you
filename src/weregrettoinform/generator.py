@@ -1,9 +1,14 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, PackageLoader, select_autoescape
 
 from .analyzer import AnalyzedToken, Analyzer
+
+_ENVIRONMENT = Environment(
+    loader=PackageLoader("weregrettoinform"),
+    autoescape=select_autoescape(),
+)
 
 
 @dataclass(frozen=True)
@@ -22,22 +27,7 @@ class Generator:
         self.text = text
         self.analyzed_sentences = analyzed_sentences
 
-        template_directory = Path(__file__).parent / "templates"
-        self._stylesheet_path = template_directory / "email.css"
-
-        self._environment = Environment(
-            loader=FileSystemLoader(template_directory),
-            autoescape=select_autoescape(
-                enabled_extensions=(
-                    "html",
-                    "htm",
-                    "xml",
-                    "jinja",
-                ),
-                default_for_string=True,
-                default=True,
-            ),
-        )
+        self._stylesheet_path = Path(__file__).parent / "templates" / "email.css"
 
     def flatten_tokens(self) -> list[AnalyzedToken]:
         return [token for sentence in self.analyzed_sentences for token in sentence]
@@ -99,7 +89,7 @@ class Generator:
         if segments is None:
             segments = self.build_text_segments()
 
-        template = self._environment.get_template("email.html.jinja")
+        template = _ENVIRONMENT.get_template("email.html")
 
         return template.render(
             segments=segments,

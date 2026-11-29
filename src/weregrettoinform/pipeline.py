@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 
 from weregrettoinform.analyzer import Analyzer
+from weregrettoinform.email import EmailRecord
 from weregrettoinform.generator import Generator, TextSegment
 from weregrettoinform.transformations import background
 from weregrettoinform.transformations.context import (
@@ -25,7 +26,7 @@ TRANSFORMATIONS: dict[
 def _prepare(
     text: str,
     name_forms: Iterable[str],
-    record: dict[str, str] | None,
+    record: EmailRecord | None,
     proportion: int,
 ) -> tuple[Generator, TransformContext]:
     analyzed = Analyzer(text).analyze()
@@ -56,7 +57,7 @@ def render_variant(
     text: str,
     name_forms: Iterable[str],
     label: str,
-    record: dict[str, str] | None = None,
+    record: EmailRecord | None = None,
     proportion: int = 50,
     overlays: Iterable[Overlay] = (),
 ) -> str:
@@ -68,7 +69,7 @@ def render_variant(
 def render_variants(
     text: str,
     name_forms: Iterable[str],
-    record: dict[str, str] | None = None,
+    record: EmailRecord | None = None,
     proportion: int = 50,
     overlays: Iterable[Overlay] = (),
 ) -> dict[str, str]:

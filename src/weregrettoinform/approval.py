@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import threading
 import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import cast
+from typing import Any, cast
 from urllib.parse import urlparse
 
 Renderer = Callable[[int], str]
 ApproveCallback = Callable[[str, int], str]
+JsonObject = dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -24,17 +24,11 @@ class ApprovalResult:
 @dataclass(frozen=True)
 class _RenderState:
     html: str
-    hash8: str
     proportion: int
 
     @classmethod
     def from_render(cls, render: Renderer, proportion: int) -> _RenderState:
-        html = render(proportion)
-        return cls(html, _digest(html), proportion)
-
-
-def _digest(html: str) -> str:
-    return hashlib.sha256(html.encode()).hexdigest()[:8]
+        return cls(render(proportion), proportion)
 
 
 _PAGE = """<!doctype html>
@@ -93,7 +87,7 @@ _PAGE = """<!doctype html>
     <iframe
         id="render"
         title="Candidate render"
-        src="/render?hash=__HASH__"
+        src="/render"
     ></iframe>
     <script>
         const slider = document.getElementById('proportion');
@@ -151,9 +145,7 @@ _PAGE = """<!doctype html>
                 const data = await post('/regenerate', {
                     proportion: Number(slider.value),
                 });
-                frame.src =
-                    '/render?hash=' + encodeURIComponent(data.hash) +
-                    '&n=' + Date.now();
+                frame.src = '/render?n=' + Date.now();
                 renderProportion.textContent = data.proportion + '%';
                 message.textContent =
                     'Regenerated at ' + data.proportion + '% blocked.';
@@ -218,9 +210,7 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
         if path == "/render":
             self._send_html(state.html)
         elif path == "/":
-            page = _PAGE.replace("__HASH__", state.hash8).replace(
-                "__PROPORTION__", str(state.proportion)
-            )
+            page = _PAGE.replace("__PROPORTION__", str(state.proportion))
             self._send_html(page)
         else:
             self._send_json({"error": "not found"}, status=404)
@@ -254,7 +244,7 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
             with server.lock:
                 state = _RenderState.from_render(server.render, proportion)
                 server.state = state
-            self._send_json({"hash": state.hash8, "proportion": state.proportion})
+            self._send_json({"proportion": state.proportion})
             return
 
         if path == "/approve":
@@ -279,7 +269,7 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True})
         server.done.set()
 
-    def _read_json(self) -> dict:
+    def _read_json(self) -> JsonObject:
         length = int(self.headers.get("Content-Length", "0"))
         if length <= 0:
             return {}
@@ -289,7 +279,7 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {}
 
-        return value if isinstance(value, dict) else {}
+        return cast(JsonObject, value if isinstance(value, dict) else {})
 
     def _send_html(self, body: str, status: int = 200) -> None:
         encoded = body.encode("utf-8")
@@ -300,7 +290,7 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
-    def _send_json(self, payload: dict, status: int = 200) -> None:
+    def _send_json(self, payload: JsonObject, status: int = 200) -> None:
         encoded = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")

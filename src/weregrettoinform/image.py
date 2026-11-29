@@ -9,9 +9,12 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict, cast
 
 from PIL import Image
 from playwright.async_api import async_playwright
+
+from weregrettoinform.email import EmailRecord
 
 CANVAS_SIZES = {
     "post": (1080, 1350),
@@ -30,11 +33,54 @@ PNG_NAME_RE = re.compile(
     r"(?P<stamp>\d{8}T\d{6})-(?P<hash>[0-9a-f]{8})\.png$"
 )
 
+EntryKey = tuple[str, str, str, str]
+
+
+class CanvasDict(TypedDict):
+    width: int
+    height: int
+
+
+_ManifestEntryRequired = TypedDict(
+    "_ManifestEntryRequired",
+    {
+        "generated_at": str,
+        "run_stamp": str,
+        "source_file": str,
+        "subject": str,
+        "date": str,
+        "from": str,
+        "to": str,
+        "transformation": str,
+        "format": str,
+        "canvas": CanvasDict,
+        "html_file": str,
+        "html_sha256": str,
+        "content_sha256": str,
+        "output_file": str,
+        "png_sha256": str,
+    },
+)
+
+
+class ManifestEntry(_ManifestEntryRequired, total=False):
+    proportion: int | None
+    both_proportion: int
+    selected: bool
+
+
+class SkippedEntry(TypedDict):
+    transformation: str
+    format: str
+    content_sha256: str
+    existing_output_file: str
+    html_file: str
+
 
 @dataclass(frozen=True)
 class ExportResult:
-    created: list[dict]
-    skipped: list[dict]
+    created: list[ManifestEntry]
+    skipped: list[SkippedEntry]
 
 
 def _sha256_text(text: str) -> str:
@@ -50,29 +96,6 @@ def _find_html(output_dir: Path, label: str, html_hash8: str) -> Path | None:
             return path
 
     return None
-
-
-def _find_png(
-    output_dir: Path,
-    label: str,
-    format_name: str,
-    html_hash8: str,
-) -> Path | None:
-    matches = sorted(output_dir.glob(f"email-{label}-{format_name}-*-{html_hash8}.png"))
-
-    for path in matches:
-        match = PNG_NAME_RE.match(path.name)
-        if match and match.group("hash") == html_hash8:
-            return path
-
-    return None
-
-
-def _stamp_from_png(path: Path) -> str:
-    match = PNG_NAME_RE.match(path.name)
-    if match is None:
-        raise ValueError(f"Unrecognized PNG filename: {path.name}")
-    return match.group("stamp")
 
 
 def _ensure_html(
@@ -93,14 +116,14 @@ def _ensure_html(
 
 
 async def _capture_page(browser, html: str) -> Image.Image:
-    page = await browser.new_page(
+    # Render at 2x so Pillow can downsample into the fixed canvas with more detail.
+    async with await browser.new_page(
         viewport={"width": VIEWPORT_WIDTH, "height": 200},
         device_scale_factor=2,
-    )
-    await page.set_content(html, wait_until="load")
-    await page.evaluate("() => document.fonts.ready.then(() => true)")
-    data = await page.screenshot(full_page=True)
-    await page.close()
+    ) as page:
+        await page.set_content(html, wait_until="load")
+        await page.evaluate("() => document.fonts.ready.then(() => true)")
+        data = await page.screenshot(full_page=True)
 
     return Image.open(io.BytesIO(data)).convert("RGB")
 
@@ -135,14 +158,17 @@ def _unique_path(output_dir: Path, stem: str) -> Path:
     return path
 
 
-def _load_manifest(manifest_path: Path) -> list[dict]:
+def _load_manifest(manifest_path: Path) -> list[ManifestEntry]:
     if not manifest_path.exists():
         return []
 
-    return json.loads(manifest_path.read_text(encoding="utf-8"))
+    return cast(
+        list[ManifestEntry],
+        json.loads(manifest_path.read_text(encoding="utf-8")),
+    )
 
 
-def _write_manifest(entries: list[dict], manifest_path: Path) -> None:
+def _write_manifest(entries: list[ManifestEntry], manifest_path: Path) -> None:
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(
         json.dumps(entries, indent=2, ensure_ascii=False),
@@ -155,7 +181,7 @@ def _markdown_cell(value: object) -> str:
     return str(value).replace("|", r"\|")
 
 
-def _source_label(entry: dict) -> str:
+def _source_label(entry: ManifestEntry) -> str:
     subject = entry.get("subject")
     if isinstance(subject, str) and subject.strip():
         return subject.strip()
@@ -167,7 +193,7 @@ def _source_label(entry: dict) -> str:
     return "unknown"
 
 
-def _proportion_cell(entry: dict) -> str:
+def _proportion_cell(entry: ManifestEntry) -> str:
     # Historical entries used "both"/"both_proportion"; new ones use
     # "background"/"proportion".
     if entry.get("transformation") not in {"both", "background"}:
@@ -182,7 +208,7 @@ def _proportion_cell(entry: dict) -> str:
     return "—"
 
 
-def _html_cell(entry: dict, output_dir: Path) -> str:
+def _html_cell(entry: ManifestEntry, output_dir: Path) -> str:
     html_name = entry.get("html_file")
     if isinstance(html_name, str) and (output_dir / html_name).is_file():
         return f"`{_markdown_cell(html_name)}`"
@@ -190,7 +216,9 @@ def _html_cell(entry: dict, output_dir: Path) -> str:
     return "missing"
 
 
-def _index_row(entry: dict, output_dir: Path, *, include_generated: bool) -> str:
+def _index_row(
+    entry: ManifestEntry, output_dir: Path, *, include_generated: bool
+) -> str:
     cells = [
         _markdown_cell(_source_label(entry)),
         _markdown_cell(entry.get("transformation", "")),
@@ -211,7 +239,7 @@ def _index_row(entry: dict, output_dir: Path, *, include_generated: bool) -> str
     return "| " + " | ".join(cells) + " |"
 
 
-def write_output_index(entries: list[dict], output_dir: Path) -> Path:
+def write_output_index(entries: list[ManifestEntry], output_dir: Path) -> Path:
     path = output_dir / "INDEX.md"
 
     available = [
@@ -276,7 +304,7 @@ def write_output_index(entries: list[dict], output_dir: Path) -> Path:
     return path
 
 
-def _entry_key(entry: dict) -> tuple[str, str, str, str] | None:
+def _entry_key(entry: ManifestEntry) -> EntryKey | None:
     try:
         return (
             entry["source_file"],
@@ -288,7 +316,7 @@ def _entry_key(entry: dict) -> tuple[str, str, str, str] | None:
         return None
 
 
-def _entry_stamp(entry: dict, fallback: str) -> str:
+def _entry_stamp(entry: ManifestEntry, fallback: str) -> str:
     stamp = entry.get("run_stamp")
     if isinstance(stamp, str):
         return stamp
@@ -303,7 +331,7 @@ def _entry_stamp(entry: dict, fallback: str) -> str:
 
 
 def _manifest_entry(
-    record: dict[str, str],
+    record: EmailRecord,
     label: str,
     format_name: str,
     canvas: tuple[int, int],
@@ -315,7 +343,7 @@ def _manifest_entry(
     generated_at: str,
     proportion: int | None = None,
     selected: bool = False,
-) -> dict:
+) -> ManifestEntry:
     width, height = canvas
 
     return {
@@ -341,7 +369,7 @@ def _manifest_entry(
 
 async def export_images(
     rendered: dict[str, str],
-    record: dict[str, str],
+    record: EmailRecord,
     output_dir: Path,
     manifest_path: Path,
     proportion: int | None = None,
@@ -353,17 +381,19 @@ async def export_images(
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_entries = _load_manifest(manifest_path)
 
-    known = {}
+    known: dict[EntryKey, ManifestEntry] = {}
     for entry in manifest_entries:
         key = _entry_key(entry)
         if key is not None:
             known[key] = entry
 
-    candidates = []
-    created = []
-    skipped = []
-    new_entries = []
-    replaced_keys = set()
+    candidates: list[
+        tuple[str, str, str, tuple[int, int], str, str, str, EntryKey]
+    ] = []
+    created: list[ManifestEntry] = []
+    skipped: list[SkippedEntry] = []
+    new_entries: list[ManifestEntry] = []
+    replaced_keys: set[EntryKey] = set()
 
     for label, html in rendered.items():
         html_sha256 = _sha256_text(html)
@@ -383,12 +413,10 @@ async def export_images(
             if known_entry is not None:
                 output_name = known_entry.get("output_file")
                 html_name = known_entry.get("html_file")
-                output_exists = (
+                if (
                     isinstance(output_name, str)
                     and (output_dir / output_name).is_file()
-                )
-
-                if output_exists:
+                ):
                     if (
                         isinstance(html_name, str)
                         and (output_dir / html_name).is_file()
@@ -417,47 +445,6 @@ async def export_images(
 
                 replaced_keys.add(key)
 
-            orphan = _find_png(output_dir, label, format_name, html_hash8)
-
-            if orphan is not None:
-                orphan_stamp = _stamp_from_png(orphan)
-                html_path = _ensure_html(
-                    output_dir,
-                    label,
-                    orphan_stamp,
-                    html_hash8,
-                    html,
-                )
-                adopted_at = datetime.fromtimestamp(
-                    orphan.stat().st_mtime,
-                    UTC,
-                ).isoformat()
-                entry = _manifest_entry(
-                    record,
-                    label,
-                    format_name,
-                    canvas,
-                    orphan,
-                    html_path,
-                    html_sha256,
-                    content_hash,
-                    orphan_stamp,
-                    adopted_at,
-                    proportion,
-                )
-                new_entries.append(entry)
-                known[key] = entry
-                skipped.append(
-                    {
-                        "transformation": label,
-                        "format": format_name,
-                        "content_sha256": content_hash,
-                        "existing_output_file": orphan.name,
-                        "html_file": html_path.name,
-                    }
-                )
-                continue
-
             candidates.append(
                 (
                     label,
@@ -472,9 +459,10 @@ async def export_images(
             )
 
     if candidates:
-        async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch()
-
+        async with (
+            async_playwright() as playwright,
+            await playwright.chromium.launch() as browser,
+        ):
             for (
                 label,
                 html,
@@ -515,8 +503,6 @@ async def export_images(
                 new_entries.append(entry)
                 created.append(entry)
                 known[key] = entry
-
-            await browser.close()
 
     kept_entries = [
         entry for entry in manifest_entries if _entry_key(entry) not in replaced_keys

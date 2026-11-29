@@ -1,5 +1,6 @@
 import unicodedata
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 # from hyphenate import hyphenate_word
 from nltk import pos_tag_sents
@@ -18,6 +19,21 @@ ANALYSIS_TRANSLATION = str.maketrans(
 
 def normalize_for_analysis(text: str) -> str:
     return text.translate(ANALYSIS_TRANSLATION)
+
+
+@lru_cache(maxsize=1)
+def _sentence_tokenizer() -> PunktTokenizer:
+    return PunktTokenizer("english")
+
+
+@lru_cache(maxsize=1)
+def _word_tokenizer() -> NLTKWordTokenizer:
+    return NLTKWordTokenizer()
+
+
+@lru_cache(maxsize=1)
+def _english_stopwords() -> frozenset[str]:
+    return frozenset(stopwords.words("english"))
 
 
 POS_GROUPS = {
@@ -88,9 +104,9 @@ class AnalyzedToken:
 class Analyzer:
     def __init__(self, text: str):
         self.text = text
-        self._sentence_tokenizer = PunktTokenizer("english")
-        self._word_tokenizer = NLTKWordTokenizer()
-        self._stopwords = frozenset(stopwords.words("english"))
+        self._sentence_tokenizer = _sentence_tokenizer()
+        self._word_tokenizer = _word_tokenizer()
+        self._stopwords = _english_stopwords()
 
     def tokenize_sentence_spans(
         self,

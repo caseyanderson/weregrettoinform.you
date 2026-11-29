@@ -26,7 +26,10 @@ def is_negative_segment(
     segment: TextSegment,
     context: TransformContext,
 ) -> bool:
-    return segment.token is not None and segment.token.start in context.negative_starts
+    return (
+        segment.token is not None
+        and segment.token.start in context.vader_lexicon_negative_starts
+    )
 
 
 def should_preserve(

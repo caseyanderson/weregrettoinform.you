@@ -6,7 +6,14 @@ import re
 from collections.abc import Iterable
 
 from bs4 import BeautifulSoup
-from bs4.element import Tag
+from bs4.element import (
+    CData,
+    Comment,
+    Doctype,
+    NavigableString,
+    ProcessingInstruction,
+    Tag,
+)
 
 GREETING_WORDS = ("hello", "hi", "dear", "hey", "greetings")
 
@@ -66,17 +73,36 @@ def name_spans(text: str, name_forms: Iterable[str]) -> list[tuple[int, int]]:
     return sorted(set(spans))
 
 
+IGNORED_STRING_TYPES = (
+    Comment,
+    Doctype,
+    CData,
+    ProcessingInstruction,
+)
+
+
 def paragraph_text(element: Tag) -> str:
-    marker = "\x00BR\x00"
+    paragraphs: list[str] = []
+    current: list[str] = []
 
-    for br in element.find_all("br"):
-        br.replace_with(marker)
+    def flush() -> None:
+        paragraph = " ".join(current).strip()
+        if paragraph:
+            paragraphs.append(paragraph)
+        current.clear()
 
-    paragraphs = [
-        paragraph.strip()
-        for paragraph in element.get_text(" ", strip=True).split(marker)
-        if paragraph.strip()
-    ]
+    for descendant in element.descendants:
+        if isinstance(descendant, Tag) and descendant.name == "br":
+            flush()
+        elif isinstance(descendant, NavigableString) and not isinstance(
+            descendant,
+            IGNORED_STRING_TYPES,
+        ):
+            text = str(descendant).strip()
+            if text:
+                current.append(text)
+
+    flush()
 
     return "\n\n".join(paragraphs)
 

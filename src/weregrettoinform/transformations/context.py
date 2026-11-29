@@ -5,10 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import cast
 
 from nltk.sentiment.vader import SentimentIntensityAnalyzer
 
 from weregrettoinform.analyzer import AnalyzedToken
+from weregrettoinform.email import EmailRecord
 from weregrettoinform.generator import TextSegment
 from weregrettoinform.structure import GREETING_WORDS
 
@@ -19,7 +22,7 @@ class TransformContext:
     offsets: list[tuple[int, int]]
     salutation: str
     name_forms: frozenset[str]
-    negative_starts: frozenset[int]
+    vader_lexicon_negative_starts: frozenset[int]
     text: str = ""
     analyzed: list[list[AnalyzedToken]] = field(default_factory=list)
     record: dict[str, str] = field(default_factory=dict)
@@ -43,12 +46,22 @@ def segment_offsets(segments: list[TextSegment]) -> list[tuple[int, int]]:
     return offsets
 
 
-def negative_token_starts(
+@lru_cache(maxsize=1)
+def _vader_lexicon() -> dict[str, float]:
+    return SentimentIntensityAnalyzer().lexicon
+
+
+def vader_lexicon_negative_token_starts(
     analyzed_sentences: list[list[AnalyzedToken]],
     lexicon: dict[str, float] | None = None,
 ) -> frozenset[int]:
+    """Preserve tokens whose lowercase form has a negative VADER lexicon value.
+
+    This is lexicon-based word preservation, not VADER sentiment classification
+    with ``polarity_scores()``.
+    """
     if lexicon is None:
-        lexicon = SentimentIntensityAnalyzer().lexicon
+        lexicon = _vader_lexicon()
 
     return frozenset(
         token.start
@@ -63,7 +76,7 @@ def build_context(
     analyzed_sentences: list[list[AnalyzedToken]],
     segments: list[TextSegment],
     name_forms: Iterable[str],
-    record: dict[str, str] | None = None,
+    record: EmailRecord | None = None,
     proportion: int = 50,
 ) -> TransformContext:
     return TransformContext(
@@ -71,9 +84,11 @@ def build_context(
         offsets=segment_offsets(segments),
         salutation=find_salutation(text),
         name_forms=frozenset(name_forms),
-        negative_starts=negative_token_starts(analyzed_sentences),
+        vader_lexicon_negative_starts=vader_lexicon_negative_token_starts(
+            analyzed_sentences
+        ),
         text=text,
         analyzed=analyzed_sentences,
-        record=dict(record) if record is not None else {},
+        record=cast(dict[str, str], dict(record)) if record is not None else {},
         proportion=proportion,
     )

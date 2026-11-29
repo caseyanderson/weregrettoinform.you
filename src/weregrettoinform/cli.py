@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections.abc import Sequence
 from pathlib import Path
 
 from weregrettoinform.approval import run_approval
-from weregrettoinform.email import load_eml_files
+from weregrettoinform.email import EmailRecord, load_eml_files
 from weregrettoinform.identity import load_name_forms
 from weregrettoinform.image import export_images
 from weregrettoinform.pipeline import render_variant
@@ -20,7 +21,7 @@ def find_repo_root(start: Path) -> Path:
     raise RuntimeError("pyproject.toml not found")
 
 
-def select_record(records: list[dict], query: str) -> dict:
+def select_record(records: Sequence[EmailRecord], query: str) -> EmailRecord:
     matches = [
         record
         for record in records

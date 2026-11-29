@@ -25,3 +25,7 @@ dev = [
     "jupyterlab>=4.6.6",
     "ruff>=0.16.6",
 ]
+
+[tool.basedpyright]
+include = ["src"]
+exclude = ["prototyping"]

@@ -22,30 +22,23 @@ EmailRecord = TypedDict(
 )
 
 
-def _body_score(body: str) -> tuple[int, int]:
-    return len(body.split("\n\n")), len(body)
-
-
 def load_eml_files(directory: Path) -> list[EmailRecord]:
     records: list[EmailRecord] = []
 
     for path in sorted(directory.glob("*.eml")):
         message = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
 
-        bodies: list[str] = []
-        for part in message.walk():
-            if part.get_content_type() != "text/html":
-                continue
+        body = ""
+        body_part = message.get_body(preferencelist=("html", "plain"))
 
+        if body_part is not None:
             try:
-                html = part.get_content()
+                content = body_part.get_content()
             except (LookupError, UnicodeError):
-                continue
+                content = ""
 
-            if isinstance(html, str):
-                bodies.append(extract_message_body(html))
-
-        body = max(bodies, key=_body_score) if bodies else ""
+            if isinstance(content, str):
+                body = extract_message_body(content)
 
         records.append(
             {
