@@ -12,6 +12,16 @@ Over the last decade I have been teaching myself natural language processing (pr
 
 The software keeps the shape of the original email and leaves words it identifies as negative visible. The rest of the body text disappears or is covered with black boxes.
 
+## setup
+
+Install the project and its required NLTK data and browser:
+
+```
+uv sync
+uv run python -m nltk.downloader punkt_tab stopwords vader_lexicon averaged_perceptron_tagger_eng
+uv run playwright install chromium
+```
+
 ## pipeline
 
 The software currently:
@@ -22,6 +32,8 @@ The software currently:
 4. uses NLTK's VADER lexicon to detect negative words, which remain visible in the body text
 5. uses the previous analysis to transform the remaining text in runs: each run is either rendered invisible or covered with a black box
 6. renders local post and story format images intended to be shared on Instagram as PNGs after browser approval
+
+Negative-word preservation uses NLTK's VADER lexicon as a lexical data source. It does not use VADER's `polarity_scores()` sentiment classification.
 
 ## structure
 
@@ -50,9 +62,13 @@ uv run weregrettoinform --email <filename>
 uv run weregrettoinform --email <filename> --proportion 25
 ```
 
-`<filename>` can be the full source filename or enough of it to identify one email. `--transform background` is optional because `background` is the default. `--propotion` accepts values from 0 to 100 and defaults to 50.
+`<filename>` can be the full source filename or enough of it to identify one email. `--transform background` is optional because `background` is the default. `--proportion` accepts values from 0 to 100 and defaults to 50.
 
 The browser page opens with the first render. `Regenerate` creates a new random version at the current percentage. `Approve` exports exactly what is shown, and `Done` or `Cancel` ends the session. `Cancel` does not export the displayed render, but earlier approvals are preserved. Approving the same render twice is skipped. The HTML contains the original text and remains local only to preserve privacy; approved PNGs are meant to be shared.
+
+## outputs
+
+Approved PNGs are written to `output/`. The private HTML used to produce each PNG remains local. `data/processed/image-manifest.json` records the mapping and deduplicates identical renders. Manually setting `"selected": true` on a manifest entry marks the final pick in `output/INDEX.md`.
 
 ## example
 
