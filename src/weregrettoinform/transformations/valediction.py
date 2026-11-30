@@ -134,7 +134,9 @@ def plan(
                 if absolute_start <= token.start < absolute_end:
                     identity_starts.add(token.start)
 
-    matched = bool(identity_starts)
+    # Sign-off words are structural valediction markers. Identity evidence is
+    # supporting, not required, for the sign-off to be preserved.
+    matched = bool(signoff_starts or identity_starts)
 
     if matched:
         preserve_starts = signoff_starts | signoff_symbol_starts

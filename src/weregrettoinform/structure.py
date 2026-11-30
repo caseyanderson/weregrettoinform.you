@@ -143,6 +143,15 @@ def extract_message_body(html: str) -> str:
     if not children:
         return soup.get_text(" ", strip=True)
 
+    paragraph_parts = [
+        paragraph_text(paragraph)
+        for paragraph in body_tag.find_all("p", recursive=False)
+    ]
+    paragraph_parts = [part for part in paragraph_parts if part]
+
+    if len(paragraph_parts) > 1:
+        return "\n\n".join(paragraph_parts)
+
     outer = max(
         children,
         key=lambda child: len(child.get_text(" ", strip=True)),

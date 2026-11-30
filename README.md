@@ -45,7 +45,7 @@ The body text is handled in runs rather than word by word. The `background` tran
 
 The valediction is the most unstable part of this structure. Some rejections have them, some don't, and the variety of forms they take is extreme. Nonetheless, the software searches for a sign-off of some sort (ex: "Best, [NAME]") to denote the end of the rejection.
 
-When a sign-off and an identifying name or organization can be found together the sign-off phrase is preserved and everything after it is blocked. If that relationship is uncertain the entire valediction is blocked.
+When a sign-off phrase is found it is treated as sufficient evidence of a valediction: the sign-off phrase and its punctuation are preserved and everything after it is blocked. An identifying name or organization can add confidence, but is not required. If no sign-off phrase is found, the uncertain valediction remains blocked.
 
 ## commands
 
