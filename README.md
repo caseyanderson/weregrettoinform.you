@@ -73,4 +73,6 @@ Approved PNGs are written to `output/`. The private HTML used to produce each PN
 
 ## example
 
+Blocked: 50%, symbol: 23%, noun: 29%
+
 ![Mixed blocked and invisible rejection email, post format](assets/email-both-post-example.png)
