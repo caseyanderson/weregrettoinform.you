@@ -5,15 +5,25 @@ from __future__ import annotations
 import json
 import threading
 import webbrowser
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
 from urllib.parse import urlparse
 
 Renderer = Callable[[int], str]
+SettingsRenderer = Callable[["RenderSettings"], str]
 ApproveCallback = Callable[[str, int], str]
+SettingsApproveCallback = Callable[[str, "RenderSettings"], str]
 JsonObject = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class RenderSettings:
+    proportion: int
+    categories: dict[str, int] = field(default_factory=dict)
+    category_colors: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -24,11 +34,25 @@ class ApprovalResult:
 @dataclass(frozen=True)
 class _RenderState:
     html: str
-    proportion: int
+    settings: RenderSettings
+
+    @property
+    def proportion(self) -> int:
+        return self.settings.proportion
 
     @classmethod
-    def from_render(cls, render: Renderer, proportion: int) -> _RenderState:
-        return cls(render(proportion), proportion)
+    def from_render(
+        cls,
+        render: Renderer | SettingsRenderer,
+        settings: RenderSettings,
+        uses_settings: bool,
+    ) -> _RenderState:
+        if uses_settings:
+            html = cast(SettingsRenderer, render)(settings)
+        else:
+            html = cast(Renderer, render)(settings.proportion)
+
+        return cls(html, settings)
 
 
 _PAGE = """<!doctype html>
@@ -38,18 +62,68 @@ _PAGE = """<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Approve render</title>
     <style>
-        :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+        :root {
+            color-scheme: dark;
+            font-family: system-ui, sans-serif;
+            --control-width: 28.5rem;
+        }
         body { margin: 0; padding: 1rem; background: #0f0f10; color: #f4f4f5; }
         .controls {
-            display: flex;
-            flex-wrap: wrap;
+            display: grid;
+            justify-content: center;
             gap: .75rem;
-            align-items: center;
+            width: 100%;
             margin-bottom: 1rem;
         }
-        label { display: flex; gap: .5rem; align-items: center; }
-        input[type="range"] { width: 16rem; }
-        button { padding: .5rem .9rem; cursor: pointer; }
+        .sliders {
+            display: grid;
+            gap: .5rem;
+            width: var(--control-width);
+        }
+        .sliders label {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: .5rem;
+            align-items: center;
+        }
+        .label-text {
+            display: inline-flex;
+            align-items: center;
+            gap: .4rem;
+        }
+        .swatch {
+            display: inline-block;
+            box-sizing: border-box;
+            flex: 0 0 auto;
+            width: .75rem;
+            height: .75rem;
+            border: 1px solid #a1a1aa;
+            background: var(--swatch);
+        }
+        input[type="range"] {
+            box-sizing: border-box;
+            min-width: 0;
+            width: 100%;
+        }
+        .sliders output { text-align: center; }
+        .actions {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: .5rem;
+            width: var(--control-width);
+        }
+        .status-line {
+            width: var(--control-width);
+            text-align: center;
+            margin: 0;
+        }
+        button {
+            box-sizing: border-box;
+            min-width: 0;
+            padding: .5rem .9rem;
+            cursor: pointer;
+            width: 100%;
+        }
         #render {
             width: 100%;
             height: 72vh;
@@ -61,46 +135,53 @@ _PAGE = """<!doctype html>
 </head>
 <body>
     <div class="controls">
-        <label>
-            Blocked
-            <input
-                id="proportion"
-                type="range"
-                min="0"
-                max="100"
-                value="__PROPORTION__"
-            >
-            <output id="slider-value">__PROPORTION__%</output>
-        </label>
-        <button id="regenerate" type="button">Regenerate</button>
-        <button id="approve" type="button">Approve</button>
-        <button id="done" type="button">Done</button>
-        <button id="cancel" type="button">Cancel</button>
+        <div class="sliders">
+__CONTROLS__
+        </div>
+        <div class="actions">
+            <button id="regenerate" type="button">Regenerate</button>
+            <button id="approve" type="button">Approve</button>
+            <button id="done" type="button">Done</button>
+        </div>
+        <p id="displayed-settings" class="status-line">__SETTINGS_SUMMARY__</p>
+        <p id="message" class="status-line" aria-live="polite"></p>
     </div>
-    <p>
-        Displayed render: <span id="render-proportion">__PROPORTION__%</span> blocked.
-        Move the slider, then Regenerate to render at a new value.
-        Approve exports exactly what is shown and keeps this session open.
-        Done or Cancel ends the session.
-    </p>
-    <p id="message" aria-live="polite"></p>
     <iframe
         id="render"
         title="Candidate render"
         src="/render"
     ></iframe>
     <script>
-        const slider = document.getElementById('proportion');
-        const sliderValue = document.getElementById('slider-value');
-        const renderProportion = document.getElementById('render-proportion');
+        const sliders = Array.from(
+            document.querySelectorAll('input[data-proportion]')
+        );
+        const displayedSettings = document.getElementById('displayed-settings');
         const frame = document.getElementById('render');
         const message = document.getElementById('message');
-        const buttons = ['regenerate', 'approve', 'done', 'cancel'].map(
+        const buttons = ['regenerate', 'approve', 'done'].map(
             (id) => document.getElementById(id)
         );
 
-        slider.addEventListener('input', () => {
-            sliderValue.textContent = slider.value + '%';
+        function currentSettings() {
+            const settings = { proportion: 50, categories: {} };
+            sliders.forEach((input) => {
+                const value = Number(input.value);
+                const output = document.getElementById('value-' + input.id);
+                if (output) { output.textContent = input.value + '%'; }
+                if (input.id === 'proportion') {
+                    settings.proportion = value;
+                } else {
+                    settings.categories[input.dataset.category] = value;
+                }
+            });
+            return settings;
+        }
+
+        sliders.forEach((input) => {
+            input.addEventListener('input', () => {
+                const output = document.getElementById('value-' + input.id);
+                if (output) { output.textContent = input.value + '%'; }
+            });
         });
 
         async function post(path, body = {}) {
@@ -142,13 +223,11 @@ _PAGE = """<!doctype html>
 
         document.getElementById('regenerate').addEventListener('click', () => {
             withBusy(async () => {
-                const data = await post('/regenerate', {
-                    proportion: Number(slider.value),
-                });
+                const settings = currentSettings();
+                const data = await post('/regenerate', settings);
                 frame.src = '/render?n=' + Date.now();
-                renderProportion.textContent = data.proportion + '%';
-                message.textContent =
-                    'Regenerated at ' + data.proportion + '% blocked.';
+                displayedSettings.textContent = data.summary;
+                message.textContent = 'Regenerated.';
             });
         });
 
@@ -165,17 +244,67 @@ _PAGE = """<!doctype html>
                 closeWithFallback('Done. Session ended.');
             });
         });
-
-        document.getElementById('cancel').addEventListener('click', () => {
-            withBusy(async () => {
-                await post('/cancel', {});
-                closeWithFallback('Cancelled. Current render was not exported.');
-            });
-        });
     </script>
 </body>
 </html>
 """
+
+
+def _slider_html(
+    identifier: str,
+    label: str,
+    value: int,
+    category: str | None = None,
+    swatch: str | None = None,
+) -> str:
+    data = f' data-category="{escape(category)}"' if category else ""
+    label_html = escape(label)
+
+    if swatch is not None:
+        label_html = (
+            '<span class="label-text">'
+            f'<span class="swatch" style="--swatch: {escape(swatch, quote=True)}"></span>'
+            f"{escape(label)}</span>"
+        )
+
+    return f"""        <label>
+            {label_html}
+            <input
+                id="{escape(identifier)}"
+                data-proportion{data}
+                type="range"
+                min="0"
+                max="100"
+                value="{value}"
+            >
+            <output id="value-{escape(identifier)}">{value}%</output>
+        </label>"""
+
+
+def _controls_html(settings: RenderSettings) -> str:
+    parts = [_slider_html("proportion", "Blocked", settings.proportion)]
+
+    for name, value in settings.categories.items():
+        parts.append(
+            _slider_html(
+                f"category-{name}",
+                name.capitalize(),
+                value,
+                category=name,
+                swatch=settings.category_colors.get(name),
+            )
+        )
+
+    return "\n".join(parts)
+
+
+def _summary_html(settings: RenderSettings) -> str:
+    parts = [f"blocked {settings.proportion}%"]
+    parts.extend(
+        f"{name} {value}%"
+        for name, value in settings.categories.items()
+    )
+    return "Displayed: " + ", ".join(parts) + "."
 
 
 class _ApprovalServer(ThreadingHTTPServer):
@@ -185,14 +314,17 @@ class _ApprovalServer(ThreadingHTTPServer):
     def __init__(
         self,
         address: tuple[str, int],
-        render: Renderer,
-        proportion: int,
-        approve_callback: ApproveCallback | None,
+        render: Renderer | SettingsRenderer,
+        settings: RenderSettings,
+        approve_callback: ApproveCallback | SettingsApproveCallback | None,
+        uses_settings: bool,
     ) -> None:
         super().__init__(address, _ApprovalHandler)
         self.render = render
         self.approve_callback = approve_callback
-        self.state = _RenderState.from_render(render, proportion)
+        self.uses_settings = uses_settings
+        self.allowed_categories = frozenset(settings.categories)
+        self.state = _RenderState.from_render(render, settings, uses_settings)
         self.done = threading.Event()
         self.result: ApprovalResult | None = None
         self.lock = threading.Lock()
@@ -210,14 +342,17 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
         if path == "/render":
             self._send_html(state.html)
         elif path == "/":
-            page = _PAGE.replace("__PROPORTION__", str(state.proportion))
+            page = (
+                _PAGE.replace("__CONTROLS__", _controls_html(state.settings))
+                .replace("__SETTINGS_SUMMARY__", _summary_html(state.settings))
+            )
             self._send_html(page)
         else:
             self._send_json({"error": "not found"}, status=404)
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
-        if path not in {"/regenerate", "/approve", "/done", "/cancel"}:
+        if path not in {"/regenerate", "/approve", "/done"}:
             self._send_json({"error": "not found"}, status=404)
             return
 
@@ -241,10 +376,59 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            raw_categories = payload.get("categories", {})
+            if not isinstance(raw_categories, dict):
+                self._send_json(
+                    {"error": "categories must be an object"},
+                    status=400,
+                )
+                return
+
+            categories: dict[str, int] = {}
+            for raw_name, raw_value in raw_categories.items():
+                name = str(raw_name)
+                if name not in server.allowed_categories:
+                    continue
+
+                try:
+                    value = int(raw_value)
+                except (TypeError, ValueError):
+                    self._send_json(
+                        {"error": f"{name} proportion must be an integer"},
+                        status=400,
+                    )
+                    return
+
+                if not 0 <= value <= 100:
+                    self._send_json(
+                        {"error": f"{name} proportion must be between 0 and 100"},
+                        status=400,
+                    )
+                    return
+
+                categories[name] = value
+
+            settings = RenderSettings(
+                proportion,
+                categories,
+                dict(server.state.settings.category_colors),
+            )
+
             with server.lock:
-                state = _RenderState.from_render(server.render, proportion)
+                state = _RenderState.from_render(
+                    server.render,
+                    settings,
+                    server.uses_settings,
+                )
                 server.state = state
-            self._send_json({"proportion": state.proportion})
+
+            self._send_json(
+                {
+                    "proportion": state.proportion,
+                    "categories": state.settings.categories,
+                    "summary": _summary_html(state.settings),
+                }
+            )
             return
 
         if path == "/approve":
@@ -253,8 +437,16 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
                 try:
                     if server.approve_callback is None:
                         message = "Approved."
+                    elif server.uses_settings:
+                        settings_callback = cast(
+                            SettingsApproveCallback, server.approve_callback
+                        )
+                        message = settings_callback(state.html, state.settings)
                     else:
-                        message = server.approve_callback(state.html, state.proportion)
+                        legacy_callback = cast(
+                            ApproveCallback, server.approve_callback
+                        )
+                        message = legacy_callback(state.html, state.proportion)
                 except Exception as error:  # noqa: BLE001 - report callback failures to the page
                     self._send_json(
                         {"error": f"export failed: {error}"},
@@ -304,18 +496,31 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
 
 
 def run_approval(
-    render: Renderer,
-    initial_proportion: int,
+    render: Renderer | SettingsRenderer,
+    initial_proportion: int = 50,
     *,
-    approve_callback: ApproveCallback | None = None,
+    initial_categories: Mapping[str, int] | None = None,
+    category_colors: Mapping[str, str] | None = None,
+    approve_callback: ApproveCallback | SettingsApproveCallback | None = None,
     open_browser: bool = True,
 ) -> ApprovalResult:
     proportion = max(0, min(100, initial_proportion))
+    categories = {
+        str(name): max(0, min(100, int(value)))
+        for name, value in (initial_categories or {}).items()
+    }
+    colors = {
+        str(name): str(color)
+        for name, color in (category_colors or {}).items()
+    }
+    settings = RenderSettings(proportion, categories, colors)
+
     server = _ApprovalServer(
         ("127.0.0.1", 0),
         render,
-        proportion,
+        settings,
         approve_callback,
+        initial_categories is not None,
     )
     host, port = server.server_address[:2]
     url = f"http://{host}:{port}/"
@@ -326,7 +531,7 @@ def run_approval(
     print(f"approval page: {url}")
     if open_browser:
         webbrowser.open(url)
-    print("Waiting for approvals; choose Done or Cancel to finish.")
+    print("Waiting for approvals; choose Done to finish.")
 
     try:
         server.done.wait()

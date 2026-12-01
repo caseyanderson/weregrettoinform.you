@@ -7,11 +7,20 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
-from weregrettoinform.approval import run_approval
+from weregrettoinform.approval import RenderSettings, run_approval
 from weregrettoinform.email import EmailRecord, load_eml_files
 from weregrettoinform.identity import load_name_forms
 from weregrettoinform.image import export_images
 from weregrettoinform.pipeline import render_variant
+from weregrettoinform.transformations.overlays import (
+    OVERLAY_GROUPS,
+    build_overlays,
+    inject_css,
+    output_label,
+    overlay_css,
+    session_grays,
+    swatch_color,
+)
 
 
 def find_repo_root(start: Path) -> Path:
@@ -57,10 +66,11 @@ def main() -> None:
         help="Transformation to render (default: background)",
     )
     parser.add_argument(
-        "--proportion",
-        type=int,
-        default=50,
-        help="Percent of body runs blocked (0-100, default: 50)",
+        "--include",
+        action="append",
+        choices=OVERLAY_GROUPS,
+        default=[],
+        help="Overlay category to include; repeatable",
     )
     parser.add_argument(
         "--list",
@@ -81,42 +91,53 @@ def main() -> None:
     if not args.email:
         parser.error("--email is required unless --list is used")
 
-    if not 0 <= args.proportion <= 100:
-        parser.error("--proportion must be between 0 and 100")
+    category_proportions = {name: 50 for name in args.include}
 
     record = select_record(records, args.email)
     name_forms = load_name_forms(repo_root / "data/raw/identity.json")
     internal_label = args.transform
+    grays = session_grays()
+    swatches = {
+        name: swatch_color(name, grays)
+        for name in args.include
+    }
 
-    def render(proportion: int) -> str:
-        return render_variant(
+    def render(settings: RenderSettings) -> str:
+        overlays = build_overlays(settings.categories)
+
+        html = render_variant(
             record["body"],
             name_forms,
             internal_label,
             record,
-            proportion=proportion,
+            proportion=settings.proportion,
+            overlays=overlays,
         )
+
+        return inject_css(html, overlay_css(settings.categories, grays))
 
     approval_count = 0
 
-    def export_approval(html: str, proportion: int) -> str:
+    def export_approval(html: str, settings: RenderSettings) -> str:
         nonlocal approval_count
 
-        rendered = {internal_label: html}
+        label = output_label(settings.proportion, settings.categories)
+        rendered = {label: html}
         export_result = asyncio.run(
             export_images(
                 rendered,
                 record,
                 repo_root / "output",
                 repo_root / "data/processed/image-manifest.json",
-                proportion=proportion,
+                proportion=settings.proportion,
+                overlays=settings.categories,
             )
         )
 
         for entry in export_result.created:
             print(
                 "created",
-                args.transform,
+                entry["transformation"],
                 entry["format"],
                 entry["output_file"],
                 f"html={entry['html_file']}",
@@ -125,7 +146,7 @@ def main() -> None:
         for entry in export_result.skipped:
             print(
                 "skipped",
-                args.transform,
+                entry["transformation"],
                 entry["format"],
                 entry["existing_output_file"],
                 f"html={entry['html_file']}",
@@ -148,18 +169,14 @@ def main() -> None:
 
         return "Already exported this render; no new files."
 
-    session = run_approval(
+    run_approval(
         render,
-        args.proportion,
+        initial_categories=category_proportions,
+        category_colors=swatches,
         approve_callback=export_approval,
     )
 
-    if session.ended_with == "cancel":
-        print(
-            f"cancelled; {approval_count} approval(s) kept, current render not exported"
-        )
-    else:
-        print(f"done; {approval_count} approval(s)")
+    print(f"done; {approval_count} approval(s)")
 
 
 if __name__ == "__main__":
