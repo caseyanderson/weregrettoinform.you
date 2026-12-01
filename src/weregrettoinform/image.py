@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,12 +25,14 @@ CANVAS_SIZES = {
 PADDING = 48
 VIEWPORT_WIDTH = 1080
 
+LABEL_PATTERN = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+
 HTML_NAME_RE = re.compile(
-    r"^email-(?P<label>[a-z]+)-(?P<stamp>\d{8}T\d{6})-"
+    rf"^email-(?P<label>{LABEL_PATTERN})-(?P<stamp>\d{{8}}T\d{{6}})-"
     r"(?P<hash>[0-9a-f]{8})\.html$"
 )
 PNG_NAME_RE = re.compile(
-    r"^email-(?P<label>[a-z]+)-(?P<format>post|story)-"
+    rf"^email-(?P<label>{LABEL_PATTERN})-(?P<format>post|story)-"
     r"(?P<stamp>\d{8}T\d{6})-(?P<hash>[0-9a-f]{8})\.png$"
 )
 
@@ -66,6 +69,7 @@ _ManifestEntryRequired = TypedDict(
 class ManifestEntry(_ManifestEntryRequired, total=False):
     proportion: int | None
     both_proportion: int
+    overlays: dict[str, int]
     selected: bool
 
 
@@ -194,11 +198,7 @@ def _source_label(entry: ManifestEntry) -> str:
 
 
 def _proportion_cell(entry: ManifestEntry) -> str:
-    # Historical entries used "both"/"both_proportion"; new ones use
-    # "background"/"proportion".
-    if entry.get("transformation") not in {"both", "background"}:
-        return "—"
-
+    # Historical entries used "both_proportion"; newer ones use "proportion".
     proportion = entry.get("proportion")
     if not isinstance(proportion, int):
         proportion = entry.get("both_proportion")
@@ -206,6 +206,16 @@ def _proportion_cell(entry: ManifestEntry) -> str:
         return f"{proportion}%"
 
     return "—"
+
+
+def _overlays_cell(entry: ManifestEntry) -> str:
+    overlays = entry.get("overlays")
+    if not isinstance(overlays, dict) or not overlays:
+        return "—"
+
+    return ", ".join(
+        f"{name} {value}%" for name, value in overlays.items()
+    )
 
 
 def _html_cell(entry: ManifestEntry, output_dir: Path) -> str:
@@ -223,6 +233,7 @@ def _index_row(
         _markdown_cell(_source_label(entry)),
         _markdown_cell(entry.get("transformation", "")),
         _markdown_cell(_proportion_cell(entry)),
+        _markdown_cell(_overlays_cell(entry)),
         _markdown_cell(entry.get("format", "")),
     ]
 
@@ -274,8 +285,8 @@ def write_output_index(entries: list[ManifestEntry], output_dir: Path) -> Path:
     if selected:
         lines.extend(
             [
-                "| Source | Transform | Proportion | Format | PNG | Private HTML |",
-                "|---|---|---|---|---|---|",
+                "| Source | Transform | Proportion | Overlays | Format | PNG | Private HTML |",
+                "|---|---|---|---|---|---|---|",
             ]
         )
         lines.extend(
@@ -290,10 +301,10 @@ def write_output_index(entries: list[ManifestEntry], output_dir: Path) -> Path:
             "## All outputs",
             "",
             (
-                "| Source | Transform | Proportion | Format | Generated | PNG | "
+                "| Source | Transform | Proportion | Overlays | Format | Generated | PNG | "
                 "Private HTML | Selected |"
             ),
-            "|---|---|---|---|---|---|---|---|",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
     )
     lines.extend(
@@ -342,6 +353,7 @@ def _manifest_entry(
     stamp: str,
     generated_at: str,
     proportion: int | None = None,
+    overlays: Mapping[str, int] | None = None,
     selected: bool = False,
 ) -> ManifestEntry:
     width, height = canvas
@@ -356,6 +368,7 @@ def _manifest_entry(
         "to": record["to"],
         "transformation": label,
         "proportion": proportion,
+        "overlays": dict(overlays or {}),
         "selected": selected,
         "format": format_name,
         "canvas": {"width": width, "height": height},
@@ -373,6 +386,7 @@ async def export_images(
     output_dir: Path,
     manifest_path: Path,
     proportion: int | None = None,
+    overlays: Mapping[str, int] | None = None,
 ) -> ExportResult:
     now = datetime.now(UTC)
     stamp = now.strftime("%Y%m%dT%H%M%S")
@@ -499,6 +513,7 @@ async def export_images(
                     stamp,
                     generated_at,
                     proportion,
+                    overlays,
                 )
                 new_entries.append(entry)
                 created.append(entry)
