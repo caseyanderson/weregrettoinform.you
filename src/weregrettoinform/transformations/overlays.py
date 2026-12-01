@@ -77,6 +77,31 @@ def make_overlay(group: str, proportion: int):
     return overlay
 
 
+def candidate_counts(
+    context: TransformContext,
+    categories: Mapping[str, int],
+) -> dict[str, int]:
+    """Count body negative occurrences and slider-eligible category tokens."""
+    valediction = valediction_plan(
+        context, context.analyzed, context.text, context.record, context.name_forms
+    )
+    body_start = len(context.salutation)
+    body_end = (
+        valediction.start if valediction.start is not None else len(context.text)
+    )
+    counts = {
+        "negative words": sum(
+            body_start <= start < body_end
+            for start in context.vader_lexicon_negative_starts
+        )
+    }
+    counts.update(
+        (name, len(eligible_indices(context, name)))
+        for name in categories
+    )
+    return counts
+
+
 def build_overlays(category_proportions: Mapping[str, int]):
     unknown = set(category_proportions) - set(OVERLAY_GROUPS)
     if unknown:
