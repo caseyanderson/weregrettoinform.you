@@ -67,18 +67,37 @@ _PAGE = """<!doctype html>
             font-family: system-ui, sans-serif;
             --control-width: 28.5rem;
         }
-        body { margin: 0; padding: 1rem; background: #0f0f10; color: #f4f4f5; }
+        body {
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            margin: 0;
+            padding: 1rem;
+            background: #0f0f10;
+            color: #f4f4f5;
+        }
         .controls {
             display: grid;
             justify-content: center;
             gap: .75rem;
             width: 100%;
             margin-bottom: 1rem;
+            flex: 0 0 auto;
         }
         .sliders {
             display: grid;
             gap: .5rem;
+            width: 100%;
+        }
+        .control-panel {
+            box-sizing: border-box;
+            display: grid;
+            gap: .75rem;
             width: var(--control-width);
+            padding: .75rem;
+            border: 1px solid #3f3f46;
+            border-radius: .75rem;
         }
         .sliders label {
             display: grid;
@@ -86,10 +105,17 @@ _PAGE = """<!doctype html>
             gap: .5rem;
             align-items: center;
         }
+        .sliders label.category-row {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        .candidate-count { text-align: center; }
         .label-text {
             display: inline-flex;
             align-items: center;
             gap: .4rem;
+        }
+        .sliders label:not(.category-row) .label-text {
+            justify-content: center;
         }
         .swatch {
             display: inline-block;
@@ -110,12 +136,17 @@ _PAGE = """<!doctype html>
             display: grid;
             grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: .5rem;
-            width: var(--control-width);
+            width: 100%;
         }
         .status-line {
-            width: var(--control-width);
+            width: 100%;
             text-align: center;
             margin: 0;
+        }
+        #negative-count {
+            width: var(--control-width);
+            font-size: 1rem;
+            font-weight: 600;
         }
         button {
             box-sizing: border-box;
@@ -124,43 +155,95 @@ _PAGE = """<!doctype html>
             cursor: pointer;
             width: 100%;
         }
-        #render {
+        #preview {
+            position: relative;
+            display: block;
+            flex: 1 0 12rem;
             width: 100%;
-            height: 72vh;
+            overflow: hidden;
+            cursor: zoom-in;
+        }
+        #render {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 1080px;
+            height: 1px;
             border: 1px solid #3f3f46;
             background: #ffffff;
+            transform-origin: center;
+            transform: translate(-50%, -50%) scale(var(--preview-scale, 0));
+            pointer-events: none;
         }
         #message { color: #a1a1aa; }
     </style>
 </head>
 <body>
     <div class="controls">
-        <div class="sliders">
+__CANDIDATE_DATA__
 __CONTROLS__
+        <div class="control-panel">
+            <div class="sliders">
+__BLOCKED_CONTROL__
+            </div>
+            <div class="actions">
+                <button id="regenerate" type="button">Regenerate</button>
+                <button id="approve" type="button">Approve</button>
+                <button id="done" type="button">Done</button>
+            </div>
         </div>
-        <div class="actions">
-            <button id="regenerate" type="button">Regenerate</button>
-            <button id="approve" type="button">Approve</button>
-            <button id="done" type="button">Done</button>
+        <div class="control-panel">
+            <p id="displayed-settings" class="status-line">__SETTINGS_SUMMARY__</p>
+            <p id="message" class="status-line" aria-live="polite">__REGENERATION_MESSAGE__</p>
         </div>
-        <p id="displayed-settings" class="status-line">__SETTINGS_SUMMARY__</p>
-        <p id="message" class="status-line" aria-live="polite"></p>
     </div>
-    <iframe
-        id="render"
-        title="Candidate render"
-        src="/render"
-    ></iframe>
+    <a id="preview" href="/render" target="_blank" rel="noopener"
+       aria-label="Open candidate render full-size">
+        <iframe
+            id="render"
+            title="Candidate render"
+            src="/render"
+            tabindex="-1"
+        ></iframe>
+    </a>
     <script>
         const sliders = Array.from(
             document.querySelectorAll('input[data-proportion]')
         );
         const displayedSettings = document.getElementById('displayed-settings');
         const frame = document.getElementById('render');
+        const preview = document.getElementById('preview');
         const message = document.getElementById('message');
         const buttons = ['regenerate', 'approve', 'done'].map(
             (id) => document.getElementById(id)
         );
+
+        function scalePreview() {
+            const scale = Math.min(
+                preview.clientWidth / frame.offsetWidth,
+                preview.clientHeight / frame.offsetHeight,
+                1
+            );
+            frame.style.setProperty('--preview-scale', scale);
+        }
+
+        async function fitPreview() {
+            const doc = frame.contentDocument;
+            if (!doc || !doc.body) { return; }
+            await doc.fonts.ready;
+            frame.style.height = '1px';
+            frame.style.height = Math.max(
+                doc.documentElement.scrollHeight,
+                doc.body.scrollHeight
+            ) + 'px';
+            scalePreview();
+        }
+
+        frame.addEventListener('load', fitPreview);
+        new ResizeObserver(scalePreview).observe(preview);
+        if (frame.contentDocument?.readyState === 'complete') {
+            fitPreview();
+        }
 
         function currentSettings() {
             const settings = { proportion: 50, categories: {} };
@@ -226,8 +309,10 @@ __CONTROLS__
                 const settings = currentSettings();
                 const data = await post('/regenerate', settings);
                 frame.src = '/render?n=' + Date.now();
+                preview.href = frame.src;
                 displayedSettings.textContent = data.summary;
-                message.textContent = 'Regenerated.';
+                message.textContent =
+                    'Regenerated: ' + data.regeneration_count;
             });
         });
 
@@ -256,9 +341,10 @@ def _slider_html(
     value: int,
     category: str | None = None,
     swatch: str | None = None,
+    candidate_count: int | None = None,
 ) -> str:
     data = f' data-category="{escape(category)}"' if category else ""
-    label_html = escape(label)
+    label_html = f'<span class="label-text">{escape(label)}</span>'
 
     if swatch is not None:
         label_html = (
@@ -267,8 +353,19 @@ def _slider_html(
             f"{escape(label)}</span>"
         )
 
-    return f"""        <label>
+    row_class = ' class="category-row"' if category is not None else ""
+    count_html = ""
+    if category is not None:
+        count_text = str(candidate_count) if candidate_count is not None else "—"
+        count_html = (
+            f'<span class="candidate-count" '
+            f'aria-label="{escape(label)} eligible tokens: {count_text}">'
+            f"{count_text}</span>"
+        )
+
+    return f"""        <label{row_class}>
             {label_html}
+            {count_html}
             <input
                 id="{escape(identifier)}"
                 data-proportion{data}
@@ -281,8 +378,12 @@ def _slider_html(
         </label>"""
 
 
-def _controls_html(settings: RenderSettings) -> str:
-    parts = [_slider_html("proportion", "Blocked", settings.proportion)]
+def _controls_html(
+    settings: RenderSettings,
+    counts: Mapping[str, int] | None = None,
+) -> str:
+    counts = counts or {}
+    parts: list[str] = []
 
     for name, value in settings.categories.items():
         parts.append(
@@ -292,10 +393,18 @@ def _controls_html(settings: RenderSettings) -> str:
                 value,
                 category=name,
                 swatch=settings.category_colors.get(name),
+                candidate_count=counts.get(name),
             )
         )
 
-    return "\n".join(parts)
+    if not parts:
+        return ""
+
+    return (
+        '<div class="control-panel"><div class="sliders">\n'
+        + "\n".join(parts)
+        + "\n</div></div>"
+    )
 
 
 def _summary_html(settings: RenderSettings) -> str:
@@ -304,7 +413,17 @@ def _summary_html(settings: RenderSettings) -> str:
         f"{name} {value}%"
         for name, value in settings.categories.items()
     )
-    return "Displayed: " + ", ".join(parts) + "."
+    return "Displayed: " + ", ".join(parts)
+
+
+def _candidate_data_html(counts: Mapping[str, int]) -> str:
+    if "negative words" not in counts:
+        return ""
+
+    return (
+        '<h2 id="negative-count" class="status-line">'
+        f'Negative words: {counts["negative words"]}</h2>'
+    )
 
 
 class _ApprovalServer(ThreadingHTTPServer):
@@ -318,12 +437,15 @@ class _ApprovalServer(ThreadingHTTPServer):
         settings: RenderSettings,
         approve_callback: ApproveCallback | SettingsApproveCallback | None,
         uses_settings: bool,
+        candidate_counts: Mapping[str, int] | None = None,
     ) -> None:
         super().__init__(address, _ApprovalHandler)
         self.render = render
         self.approve_callback = approve_callback
         self.uses_settings = uses_settings
         self.allowed_categories = frozenset(settings.categories)
+        self.candidate_counts = dict(candidate_counts or {})
+        self.regeneration_count = 0
         self.state = _RenderState.from_render(render, settings, uses_settings)
         self.done = threading.Event()
         self.result: ApprovalResult | None = None
@@ -343,8 +465,29 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
             self._send_html(state.html)
         elif path == "/":
             page = (
-                _PAGE.replace("__CONTROLS__", _controls_html(state.settings))
+                _PAGE.replace(
+                    "__CONTROLS__",
+                    _controls_html(
+                        state.settings, self.approval_server.candidate_counts
+                    ),
+                )
                 .replace("__SETTINGS_SUMMARY__", _summary_html(state.settings))
+                .replace(
+                    "__BLOCKED_CONTROL__",
+                    _slider_html("proportion", "Blocked", state.proportion),
+                )
+                .replace(
+                    "__CANDIDATE_DATA__",
+                    _candidate_data_html(self.approval_server.candidate_counts),
+                )
+                .replace(
+                    "__REGENERATION_MESSAGE__",
+                    (
+                        f"Regenerated: {self.approval_server.regeneration_count}"
+                        if self.approval_server.regeneration_count
+                        else ""
+                    ),
+                )
             )
             self._send_html(page)
         else:
@@ -421,12 +564,14 @@ class _ApprovalHandler(BaseHTTPRequestHandler):
                     server.uses_settings,
                 )
                 server.state = state
+                server.regeneration_count += 1
 
             self._send_json(
                 {
                     "proportion": state.proportion,
                     "categories": state.settings.categories,
                     "summary": _summary_html(state.settings),
+                    "regeneration_count": server.regeneration_count,
                 }
             )
             return
@@ -501,6 +646,7 @@ def run_approval(
     *,
     initial_categories: Mapping[str, int] | None = None,
     category_colors: Mapping[str, str] | None = None,
+    candidate_counts: Mapping[str, int] | None = None,
     approve_callback: ApproveCallback | SettingsApproveCallback | None = None,
     open_browser: bool = True,
 ) -> ApprovalResult:
@@ -521,6 +667,7 @@ def run_approval(
         settings,
         approve_callback,
         initial_categories is not None,
+        candidate_counts=candidate_counts,
     )
     host, port = server.server_address[:2]
     url = f"http://{host}:{port}/"

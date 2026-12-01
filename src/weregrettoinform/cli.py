@@ -7,14 +7,18 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
+from weregrettoinform.analyzer import Analyzer
 from weregrettoinform.approval import RenderSettings, run_approval
 from weregrettoinform.email import EmailRecord, load_eml_files
+from weregrettoinform.generator import Generator
 from weregrettoinform.identity import load_name_forms
 from weregrettoinform.image import export_images
 from weregrettoinform.pipeline import render_variant
+from weregrettoinform.transformations.context import build_context
 from weregrettoinform.transformations.overlays import (
     OVERLAY_GROUPS,
     build_overlays,
+    candidate_counts,
     inject_css,
     output_label,
     overlay_css,
@@ -101,6 +105,15 @@ def main() -> None:
         name: swatch_color(name, grays)
         for name in args.include
     }
+    analyzed = Analyzer(record["body"]).analyze()
+    context = build_context(
+        record["body"],
+        analyzed,
+        Generator(record["body"], analyzed).build_text_segments(),
+        name_forms,
+        record=record,
+    )
+    counts = candidate_counts(context, category_proportions)
 
     def render(settings: RenderSettings) -> str:
         overlays = build_overlays(settings.categories)
@@ -173,6 +186,7 @@ def main() -> None:
         render,
         initial_categories=category_proportions,
         category_colors=swatches,
+        candidate_counts=counts,
         approve_callback=export_approval,
     )
 
