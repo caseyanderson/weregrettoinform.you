@@ -31,7 +31,8 @@ The software currently:
 3. detects a loose structure: salutation, body, valediction
 4. uses NLTK's VADER lexicon to detect negative words, which remain visible in the body text
 5. uses the previous analysis to transform the remaining text in runs: each run is either rendered invisible or covered with a black box
-6. renders local post and story format images intended to be shared on Instagram as PNGs after browser approval
+6. optionally overlays selected punctuation and parts of speech: symbols appear as black text on white; nouns, adjectives, verbs, and adverbs appear as distinct gray boxes
+7. renders local post and story format images intended to be shared on Instagram as PNGs after browser approval
 
 Negative-word preservation uses NLTK's VADER lexicon as a lexical data source. It does not use VADER's `polarity_scores()` sentiment classification.
 
@@ -41,7 +42,7 @@ The salutation is treated as the project's structural anchor. A paragraph contai
 
 The primary focus of this project is transforming/processing the body text, obscuring private information, and maintaining the overall structure of an email/letter. It is important that the overall shape of the message is preserved without exposing or calling out an organization or person.
 
-The body text is handled in runs rather than word by word. The `background` transform randomly assigns each run to one of two states: invisible or covered with a black box. A percentage controls the proportion between the two: 0% renders all text invisible, 100% renders all text blocked, and 50% renders a roughly equal balance. Negative words and paragraph breaks act as boundaries. Each render is random and expects a user to regenerate, approve, or end the session via a browser-based GUI; several approved variants can be made in one session.
+The body text is handled in runs rather than word by word. The base transform randomly assigns each run to one of two states: invisible or covered with a black box. A percentage controls the proportion between the two: 0% renders all eligible body runs invisible, 100% renders them all blocked, and 50% renders a roughly equal balance. Negative words and paragraph breaks act as boundaries. Each render is random and expects a user to regenerate, approve, or end the session via a browser-based GUI; several approved variants can be made in one session.
 
 The valediction is the most unstable part of this structure. Some rejections have them, some don't, and the variety of forms they take is extreme. Nonetheless, the software searches for a sign-off of some sort (ex: "Best, [NAME]") to denote the end of the rejection.
 
@@ -59,16 +60,16 @@ Render one email:
 
 ```
 uv run weregrettoinform --email <filename>
-uv run weregrettoinform --email <filename> --proportion 25
+uv run weregrettoinform --email <filename> --include symbol --include noun
 ```
 
-`<filename>` can be the full source filename or enough of it to identify one email. `--transform background` is optional because `background` is the default. `--proportion` accepts values from 0 to 100 and defaults to 50.
+`<filename>` can be the full source filename or enough of it to identify one email. `--include` is repeatable and accepts `symbol`, `noun`, `adjective`, `verb`, and `adverb`. All sliders start at 50%; proportions are adjusted in the browser. The base slider is labeled `Blocked`.
 
-The browser page opens with the first render. `Regenerate` creates a new random version at the current percentage. `Approve` exports exactly what is shown, and `Done` or `Cancel` ends the session. `Cancel` does not export the displayed render, but earlier approvals are preserved. Approving the same render twice is skipped. The HTML contains the original text and remains local only to preserve privacy; approved PNGs are meant to be shared.
+The browser page opens with the first render. `Regenerate` creates a new random version using the current slider values. `Approve` exports exactly what is shown, and `Done` ends the session without exporting; earlier approvals are preserved. Approving the same render twice is skipped. The HTML contains the original text and remains local only to preserve privacy; approved PNGs are meant to be shared.
 
 ## outputs
 
-Approved PNGs are written to `output/`. The private HTML used to produce each PNG remains local. `data/processed/image-manifest.json` records the mapping and deduplicates identical renders. Manually setting `"selected": true` on a manifest entry marks the final pick in `output/INDEX.md`.
+Approved PNGs are written to `output/`. The private HTML used to produce each PNG remains local. Filenames include the blocked and overlay percentages, for example: `email-blocked21-symbol50-noun20-post-<timestamp>-<hash>.png`. `data/processed/image-manifest.json` records the mapping and deduplicates identical renders. Manually setting `"selected": true` on a manifest entry marks the final pick in `output/INDEX.md`.
 
 ## example
 
