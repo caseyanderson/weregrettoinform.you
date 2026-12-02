@@ -10,7 +10,7 @@ I've spent a lot of time this fall submitting applications. The torrent of rejec
 
 Over the last decade I have been teaching myself natural language processing (primarily via the Python project [NLTK](https://www.nltk.org/)) in order to work with language as a structurally significant material in my instruction-based performance work (my training is in music composition so I use the term "scores" here). This exploration has led to a growing body of tools for a series of operas as well as images and arrangements of text inspired by conceptual writing practices. weregrettoinform.you is an opportunity to channel the energy of "no's" into something creative that simultaneously supports prototyping new methods for processing / transforming language.
 
-The software keeps the shape of the original email and leaves words it identifies as negative visible. The rest of the body text disappears or is covered with black boxes.
+The software keeps the shape of the original email and leaves words it identifies as negative visible. The surrounding text disappears or is covered with black boxes, with optional overlays that reveal punctuation or render selected nouns, adjectives, verbs, and adverbs as distinct gray boxes.
 
 ## setup
 
