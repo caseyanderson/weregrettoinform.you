@@ -15,7 +15,7 @@ from typing import TypedDict, cast
 from PIL import Image
 from playwright.async_api import async_playwright
 
-from weregrettoinform.email import EmailRecord
+from weregrettoinform.email import EmailRecord, MessageHeaders
 
 CANVAS_SIZES = {
     "post": (1080, 1350),
@@ -71,6 +71,8 @@ class ManifestEntry(_ManifestEntryRequired, total=False):
     both_proportion: int
     overlays: dict[str, int]
     selected: bool
+    guest: bool
+    forwarding: MessageHeaders
 
 
 class SkippedEntry(TypedDict):
@@ -231,6 +233,7 @@ def _index_row(
 ) -> str:
     cells = [
         _markdown_cell(_source_label(entry)),
+        "yes" if entry.get("guest") is True else "—",
         _markdown_cell(entry.get("transformation", "")),
         _markdown_cell(_proportion_cell(entry)),
         _markdown_cell(_overlays_cell(entry)),
@@ -285,8 +288,8 @@ def write_output_index(entries: list[ManifestEntry], output_dir: Path) -> Path:
     if selected:
         lines.extend(
             [
-                "| Source | Transform | Proportion | Overlays | Format | PNG | Private HTML |",
-                "|---|---|---|---|---|---|---|",
+                "| Source | Guest | Transform | Proportion | Overlays | Format | PNG | Private HTML |",
+                "|---|---|---|---|---|---|---|---|",
             ]
         )
         lines.extend(
@@ -301,10 +304,10 @@ def write_output_index(entries: list[ManifestEntry], output_dir: Path) -> Path:
             "## All outputs",
             "",
             (
-                "| Source | Transform | Proportion | Overlays | Format | Generated | PNG | "
+                "| Source | Guest | Transform | Proportion | Overlays | Format | Generated | PNG | "
                 "Private HTML | Selected |"
             ),
-            "|---|---|---|---|---|---|---|---|---|",
+            "|---|---|---|---|---|---|---|---|---|---|",
         ]
     )
     lines.extend(
@@ -358,7 +361,7 @@ def _manifest_entry(
 ) -> ManifestEntry:
     width, height = canvas
 
-    return {
+    entry: ManifestEntry = {
         "generated_at": generated_at,
         "run_stamp": stamp,
         "source_file": record["source_file"],
@@ -378,6 +381,11 @@ def _manifest_entry(
         "output_file": png_path.name,
         "png_sha256": hashlib.sha256(png_path.read_bytes()).hexdigest(),
     }
+    if record.get("guest") is True:
+        entry["guest"] = True
+    if "forwarding" in record:
+        entry["forwarding"] = record["forwarding"].copy()
+    return entry
 
 
 async def export_images(

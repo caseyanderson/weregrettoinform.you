@@ -9,7 +9,7 @@ from pathlib import Path
 
 from weregrettoinform.analyzer import Analyzer
 from weregrettoinform.approval import RenderSettings, run_approval
-from weregrettoinform.email import EmailRecord, load_eml_files
+from weregrettoinform.email import EmailRecord, load_eml_files, load_source_registry
 from weregrettoinform.generator import Generator
 from weregrettoinform.identity import load_name_forms
 from weregrettoinform.image import export_images
@@ -85,7 +85,9 @@ def main() -> None:
     args = parser.parse_args()
 
     repo_root = find_repo_root(Path.cwd())
-    records = load_eml_files(repo_root / "data/raw/emails")
+    raw_dir = repo_root / "data/raw"
+    sources = load_source_registry(raw_dir / "sources.json")
+    records = load_eml_files(raw_dir / "emails", sources=sources)
 
     if args.list:
         for record in records:
@@ -98,7 +100,8 @@ def main() -> None:
     category_proportions = {name: 50 for name in args.include}
 
     record = select_record(records, args.email)
-    name_forms = load_name_forms(repo_root / "data/raw/identity.json")
+    settings = sources.get(record["source_file"], {})
+    name_forms = load_name_forms(raw_dir / settings.get("identity_file", "identity.json"))
     internal_label = args.transform
     grays = session_grays()
     swatches = {
