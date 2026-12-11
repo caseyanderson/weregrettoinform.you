@@ -28,6 +28,9 @@ SIGNOFF_WORDS = (
     "cheers",
     "yours truly",
     "with all good wishes",
+    "happy holidays and new year",
+    "happy holidays",
+    "happy new year",
 )
 
 
@@ -80,6 +83,46 @@ IGNORED_STRING_TYPES = (
     ProcessingInstruction,
 )
 
+# Block-level elements used as lines or paragraphs by email clients.
+# Table tags are intentionally excluded: layout tables (table/tr/td) are
+# flow-neutral scaffolding, and explicit <br> tags still separate their lines.
+PARAGRAPH_TAGS = frozenset(
+    {
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "dd",
+        "details",
+        "dialog",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "hgroup",
+        "hr",
+        "li",
+        "main",
+        "nav",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "ul",
+    }
+)
+
 
 def paragraph_text(element: Tag) -> str:
     paragraphs: list[str] = []
@@ -91,17 +134,26 @@ def paragraph_text(element: Tag) -> str:
             paragraphs.append(paragraph)
         current.clear()
 
-    for descendant in element.descendants:
-        if isinstance(descendant, Tag) and descendant.name == "br":
-            flush()
-        elif isinstance(descendant, NavigableString) and not isinstance(
-            descendant,
-            IGNORED_STRING_TYPES,
-        ):
-            text = str(descendant).strip()
-            if text:
-                current.append(text)
+    def walk(node: Tag, split_blocks: bool) -> None:
+        for child in node.children:
+            if isinstance(child, Tag):
+                if child.name == "br":
+                    flush()
+                elif split_blocks and child.name in PARAGRAPH_TAGS:
+                    flush()
+                    walk(child, False)
+                    flush()
+                else:
+                    walk(child, False)
+            elif isinstance(child, NavigableString) and not isinstance(
+                child,
+                IGNORED_STRING_TYPES,
+            ):
+                text = str(child).strip()
+                if text:
+                    current.append(text)
 
+    walk(element, True)
     flush()
 
     return "\n\n".join(paragraphs)
