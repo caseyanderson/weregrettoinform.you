@@ -11,7 +11,7 @@ from weregrettoinform.analyzer import Analyzer
 from weregrettoinform.approval import RenderSettings, run_approval
 from weregrettoinform.email import EmailRecord, load_eml_files, load_source_registry
 from weregrettoinform.generator import Generator
-from weregrettoinform.identity import load_name_forms
+from weregrettoinform.identity import load_guest_name_forms, load_name_forms
 from weregrettoinform.image import export_images
 from weregrettoinform.pipeline import render_variant
 from weregrettoinform.transformations.context import build_context
@@ -101,7 +101,14 @@ def main() -> None:
 
     record = select_record(records, args.email)
     settings = sources.get(record["source_file"], {})
-    name_forms = load_name_forms(raw_dir / settings.get("identity_file", "identity.json"))
+    if "guest_id" in settings:
+        name_forms = load_guest_name_forms(
+            raw_dir / "guests.json", settings["guest_id"]
+        )
+    else:
+        name_forms = load_name_forms(
+            raw_dir / settings.get("identity_file", "identity.json")
+        )
     internal_label = args.transform
     grays = session_grays()
     swatches = {

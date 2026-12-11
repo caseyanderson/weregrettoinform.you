@@ -39,6 +39,7 @@ class EmailRecord(_EmailRecordRequired, total=False):
 class SourceSettings(TypedDict, total=False):
     guest: bool
     identity_file: str
+    guest_id: str
     inline_forward: bool
 
 
@@ -60,7 +61,7 @@ def load_source_registry(path: Path) -> dict[str, SourceSettings]:
             or not isinstance(raw, dict)
         ):
             raise ValueError("Source entries must map exact .eml filenames to settings")
-        if set(raw) - {"guest", "identity_file", "inline_forward"}:
+        if set(raw) - {"guest", "identity_file", "guest_id", "inline_forward"}:
             raise ValueError("Unknown source registry setting")
 
         settings: SourceSettings = {}
@@ -87,8 +88,16 @@ def load_source_registry(path: Path) -> dict[str, SourceSettings]:
                 raise ValueError("identity_file must stay within the private raw directory")
             settings["identity_file"] = identity_file
 
-        if settings.get("guest") and not settings.get("identity_file"):
-            raise ValueError("Guest sources require an explicit identity_file")
+        if "guest_id" in raw:
+            guest_id = raw["guest_id"]
+            if not isinstance(guest_id, str) or not guest_id.strip():
+                raise ValueError("guest_id must be a nonempty string")
+            settings["guest_id"] = guest_id
+
+        if settings.get("guest") and not (
+            settings.get("identity_file") or settings.get("guest_id")
+        ):
+            raise ValueError("Guest sources require an identity_file or guest_id")
         sources[filename] = settings
 
     return sources
