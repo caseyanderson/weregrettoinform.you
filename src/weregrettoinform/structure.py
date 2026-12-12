@@ -28,6 +28,7 @@ SIGNOFF_WORDS = (
     "cheers",
     "yours truly",
     "with all good wishes",
+    "with kind regards",
     "happy holidays and new year",
     "happy holidays",
     "happy new year",
@@ -124,12 +125,27 @@ PARAGRAPH_TAGS = frozenset(
 )
 
 
+# Punctuation that attaches to the preceding word rather than starting a new one.
+INLINE_JOIN_PUNCTUATION = frozenset(",.;:!?)]}")
+
+
+def _join_inline(parts: list[str]) -> str:
+    """Join inline text fragments without inserting space before punctuation."""
+    joined = ""
+    for part in parts:
+        if not joined or part[0] in INLINE_JOIN_PUNCTUATION:
+            joined += part
+        else:
+            joined += f" {part}"
+    return joined
+
+
 def paragraph_text(element: Tag) -> str:
     paragraphs: list[str] = []
     current: list[str] = []
 
     def flush() -> None:
-        paragraph = " ".join(current).strip()
+        paragraph = _join_inline(current).strip()
         if paragraph:
             paragraphs.append(paragraph)
         current.clear()
@@ -139,7 +155,7 @@ def paragraph_text(element: Tag) -> str:
             if isinstance(child, Tag):
                 if child.name == "br":
                     flush()
-                elif split_blocks and child.name in PARAGRAPH_TAGS:
+                elif child.name == "p" or (split_blocks and child.name in PARAGRAPH_TAGS):
                     flush()
                     walk(child, False)
                     flush()
