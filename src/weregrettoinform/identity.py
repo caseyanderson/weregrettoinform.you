@@ -18,6 +18,7 @@ def _name_forms(name: Mapping[str, str]) -> set[str]:
         " ".join(part for part in (first, middle, last) if part),
         " ".join(part for part in (first, last) if part),
         first,
+        last,
     }
 
     if variant:

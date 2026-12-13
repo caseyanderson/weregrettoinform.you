@@ -57,6 +57,12 @@ def starts_with_signoff(text: str) -> bool:
     )
 
 
+def find_salutation(text: str) -> str:
+    pattern = r"\b(?:" + "|".join(re.escape(word) for word in GREETING_WORDS) + r")\b"
+    match = re.match(rf"^{pattern}[^\n,]*[,]?", text, re.IGNORECASE)
+    return match.group(0) if match else ""
+
+
 def is_salutation(text: str, name_forms: Iterable[str] = ()) -> bool:
     return bool(text) and (
         starts_with_greeting(text) or contains_name(text, name_forms)
@@ -75,6 +81,28 @@ def name_spans(text: str, name_forms: Iterable[str]) -> list[tuple[int, int]]:
             spans.append((match.start(), match.end()))
 
     return sorted(set(spans))
+
+
+# Titles that attach to a surname. They are masked with the name they modify.
+HONORIFICS = ("dr", "mr", "mrs", "ms", "mx", "prof", "professor")
+
+HONORIFIC_PREFIX = re.compile(
+    r"\b(?:" + "|".join(HONORIFICS) + r")\.?\s+$",
+    re.IGNORECASE,
+)
+
+
+def identity_spans(text: str, name_forms: Iterable[str]) -> list[tuple[int, int]]:
+    """Name spans, extended over a directly preceding honorific."""
+    spans: list[tuple[int, int]] = []
+
+    for start, end in name_spans(text, name_forms):
+        match = HONORIFIC_PREFIX.search(text[:start])
+        if match:
+            start -= len(match.group(0))
+        spans.append((start, end))
+
+    return spans
 
 
 IGNORED_STRING_TYPES = (
@@ -225,9 +253,14 @@ def extract_message_body(html: str) -> str:
         key=lambda child: len(child.get_text(" ", strip=True)),
     )
     parts = [paragraph_text(child) for child in outer.find_all(recursive=False)]
+    parts = [part for part in parts if part]
 
-    for part in parts:
+    for index, part in enumerate(parts):
         if starts_with_greeting(part):
+            # A salutation on its own line introduces the body that follows;
+            # a paragraph that opens with a greeting but keeps talking is body.
+            if part == find_salutation(part):
+                return "\n\n".join(parts[index:])
             return part
 
     return max(parts, key=len) if parts else outer.get_text(" ", strip=True)

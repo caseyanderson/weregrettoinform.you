@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from weregrettoinform.analyzer import AnalyzedToken
 from weregrettoinform.generator import TextSegment
-from weregrettoinform.structure import name_spans
+from weregrettoinform.structure import identity_spans
 from weregrettoinform.transformations.context import TransformContext
 from weregrettoinform.transformations.selectors import should_preserve
 
@@ -20,7 +20,7 @@ def salutation_name_indices(
     if salutation_start == -1:
         return frozenset()
 
-    spans = name_spans(context.salutation, context.name_forms)
+    spans = identity_spans(context.salutation, context.name_forms)
     indices = set()
 
     for index, (start, end) in enumerate(context.offsets):

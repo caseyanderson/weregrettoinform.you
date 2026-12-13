@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -13,7 +12,7 @@ from nltk.sentiment.vader import SentimentIntensityAnalyzer
 from weregrettoinform.analyzer import AnalyzedToken
 from weregrettoinform.email import EmailRecord
 from weregrettoinform.generator import TextSegment
-from weregrettoinform.structure import GREETING_WORDS
+from weregrettoinform.structure import find_salutation
 
 
 @dataclass(frozen=True)
@@ -27,12 +26,6 @@ class TransformContext:
     analyzed: list[list[AnalyzedToken]] = field(default_factory=list)
     record: dict[str, str] = field(default_factory=dict)
     proportion: int = 50
-
-
-def find_salutation(text: str) -> str:
-    pattern = r"\b(?:" + "|".join(re.escape(word) for word in GREETING_WORDS) + r")\b"
-    match = re.match(rf"^{pattern}[^\n,]*[,]?", text, re.IGNORECASE)
-    return match.group(0) if match else ""
 
 
 def segment_offsets(segments: list[TextSegment]) -> list[tuple[int, int]]:
