@@ -16,9 +16,15 @@ def is_salutation_segment(
         return False
 
     spans = name_spans(context.salutation, context.name_forms)
+    offset = context.salutation_start
 
-    return end <= len(context.salutation) and not any(
-        start >= span_start and end <= span_end for span_start, span_end in spans
+    return (
+        offset <= start
+        and end <= offset + len(context.salutation)
+        and not any(
+            offset + span_start <= start and end <= offset + span_end
+            for span_start, span_end in spans
+        )
     )
 
 

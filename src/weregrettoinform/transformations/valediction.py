@@ -169,6 +169,9 @@ def plan(
         ordered = sorted(token_black_indices)
 
         for left, right in itertools.pairwise(ordered):
+            if any(left < index < right for index in preserve_indices):
+                continue
+
             for index in range(left + 1, right):
                 segment = context.segments[index]
                 if segment.token is None and "\n\n" not in segment.text:

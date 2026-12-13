@@ -24,7 +24,7 @@ def eligible_indices(context: TransformContext, group: str) -> list[int]:
         context.name_forms,
     )
 
-    body_start = len(context.salutation)
+    body_start = context.salutation_start + len(context.salutation)
     body_end = (
         valediction.start if valediction.start is not None else len(context.text)
     )
@@ -85,7 +85,7 @@ def candidate_counts(
     valediction = valediction_plan(
         context, context.analyzed, context.text, context.record, context.name_forms
     )
-    body_start = len(context.salutation)
+    body_start = context.salutation_start + len(context.salutation)
     body_end = (
         valediction.start if valediction.start is not None else len(context.text)
     )

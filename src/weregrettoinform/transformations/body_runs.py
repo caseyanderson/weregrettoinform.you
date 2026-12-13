@@ -59,7 +59,8 @@ def build_body_runs(
     valediction_start: int | None,
     valediction_end: int | None,
 ) -> list[list[int]]:
-    salutation_end = len(context.salutation)
+    salutation_start = context.salutation_start
+    salutation_end = salutation_start + len(context.salutation)
     salutation_indices = salutation_name_indices(context, text)
 
     sentence_ranges = [
@@ -92,7 +93,7 @@ def build_body_runs(
             flush()
             continue
 
-        if start < salutation_end or index in salutation_indices:
+        if salutation_start <= start < salutation_end or index in salutation_indices:
             flush()
             continue
 

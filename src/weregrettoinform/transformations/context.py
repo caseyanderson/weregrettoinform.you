@@ -27,6 +27,14 @@ class TransformContext:
     record: dict[str, str] = field(default_factory=dict)
     proportion: int = 50
 
+    @property
+    def salutation_start(self) -> int:
+        """Offset where the salutation begins within the email text."""
+        if not self.salutation:
+            return 0
+        start = self.text.find(self.salutation)
+        return start if start != -1 else 0
+
 
 def segment_offsets(segments: list[TextSegment]) -> list[tuple[int, int]]:
     offsets = []

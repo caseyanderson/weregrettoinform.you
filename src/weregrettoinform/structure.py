@@ -51,8 +51,16 @@ def starts_with_greeting(text: str) -> bool:
 
 def starts_with_signoff(text: str) -> bool:
     stripped = text.strip()
-    return any(
+    if any(
         re.match(rf"^{re.escape(word)}\b", stripped, re.IGNORECASE)
+        for word in SIGNOFF_WORDS
+    ):
+        return True
+
+    # A sign-off may follow a same-line prefix before a pipe, as in
+    # "Ngā mihi | With kind regards". The prefix is ordinary text.
+    return any(
+        re.match(rf"^[^|\n]*\|[ \t]*{re.escape(word)}\b", stripped, re.IGNORECASE)
         for word in SIGNOFF_WORDS
     )
 
@@ -60,7 +68,14 @@ def starts_with_signoff(text: str) -> bool:
 def find_salutation(text: str) -> str:
     pattern = r"\b(?:" + "|".join(re.escape(word) for word in GREETING_WORDS) + r")\b"
     match = re.match(rf"^{pattern}[^\n,]*[,]?", text, re.IGNORECASE)
-    return match.group(0) if match else ""
+    if match:
+        return match.group(0)
+
+    # A greeting may follow a same-line prefix before a pipe, as in
+    # "Tēnā koe | Greetings Peter". The prefix is ordinary text, so the
+    # salutation begins at the greeting itself.
+    fallback = re.search(rf"\|[ \t]*({pattern}[^\n,|]*[,]?)", text, re.IGNORECASE)
+    return fallback.group(1) if fallback else ""
 
 
 def is_salutation(text: str, name_forms: Iterable[str] = ()) -> bool:
